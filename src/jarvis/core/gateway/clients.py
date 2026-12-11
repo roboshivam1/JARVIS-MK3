@@ -23,7 +23,7 @@ import asyncio
 import base64
 import secrets
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from fastapi import WebSocket, WebSocketDisconnect
 from pydantic import ValidationError
@@ -32,6 +32,7 @@ from jarvis.common.client_protocol import (
     CLIENT_AUDIO_CHUNK,
     CLIENT_AUDIO_END,
     CLIENT_COMMAND,
+    CLIENT_DISPLAY,
     CLIENT_HELLO,
     CLIENT_INTERRUPT,
     CLIENT_USER_MESSAGE,
@@ -42,6 +43,7 @@ from jarvis.common.client_protocol import (
     CORE_READY,
     CORE_STATUS,
     ClientCommand,
+    ClientDisplay,
     ClientHello,
     ClientUserMessage,
     CoreAssistantDelta,
@@ -67,6 +69,9 @@ from jarvis.core.db.repos.sessions import SessionsRepo
 from jarvis.core.sessionmgr import SessionManager
 from jarvis.llm.speech import SentenceBuffer, SpeechBackend
 from jarvis.llm.transcription import Transcriber
+
+if TYPE_CHECKING:
+    from jarvis.core.hud.service import HudService
 
 log = get_logger("core.gateway.clients")
 
@@ -135,8 +140,10 @@ class ClientConnection:
         approvals: ApprovalService | None = None,
         transcriber: "Transcriber | None" = None,
         speaker: "SpeechBackend | None" = None,
+        hud: "HudService | None" = None,
     ) -> None:
         self._ws = websocket
+        self._hud = hud
         self._expected_token = expected_token
         self._mgr = session_mgr
         self._sessions = sessions
@@ -172,6 +179,8 @@ class ClientConnection:
                       extra={"client_id": self.id})
         finally:
             self._registry.remove(self.id)
+            if self._hud is not None:
+                self._hud.drop(self.id)
 
     # -- handshake ------------------------------------------------------------
 
@@ -249,6 +258,11 @@ class ClientConnection:
 
             elif envelope.kind == CLIENT_AUDIO_END:
                 await self._handle_audio_end()
+
+            elif envelope.kind == CLIENT_DISPLAY:
+                assert isinstance(payload, ClientDisplay)
+                if self._hud is not None:
+                    await self._hud.set_display(self, payload.visible)
 
     async def _handle_message(self, message: ClientUserMessage) -> None:
         """Relay a message, streaming text and - if the owner spoke -

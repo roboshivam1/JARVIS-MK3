@@ -71,6 +71,10 @@ from jarvis.core.money.service import MoneyService
 from jarvis.core.db.repos.money_watch import MoneyWatchRepo
 from jarvis.core.money.watchdog import Watchdog
 from jarvis.core.db.repos.health import HealthRepo
+from jarvis.core.db.repos.hud import HudRepo
+from jarvis.core.hud.fetch import Places
+from jarvis.core.hud.service import HudService
+from jarvis.core.hud.views import Sources
 from jarvis.core.health.service import HealthService
 from jarvis.jobs.health import CHECKIN_JOB_TYPE as HEALTH_CHECKIN_JOB
 from jarvis.jobs.health import CHECKIN_SCHEDULE as HEALTH_CHECKIN_SCHEDULE
@@ -134,6 +138,7 @@ class CoreApp:
         self.life: LifeService | None = None
         self.money: MoneyService | None = None
         self.health: HealthService | None = None
+        self.hud: HudService | None = None
         self.schedules: SchedulesRepo | None = None
         self.watchers: WatchersRepo | None = None
         self.initiative: InitiativeEngine | None = None
@@ -218,6 +223,15 @@ class CoreApp:
         self.health = HealthService(HealthRepo(self.db), self.llm, self.settings.tz,
                                     money=money_repo)
         self.life.set_meal_hook(self.health.on_meals)
+
+        # -- the HUD ------------------------------------------------------------
+        hud_repo = HudRepo(self.db)
+        self.hud = HudService(
+            hud_repo,
+            Sources(tz=self.settings.tz, money=self.money, health=self.health,
+                    life=self.life, projects=self.projects_repo),
+            places=Places(hud_repo), artifacts=self.artifacts,
+        )
 
         # -- initiative and approvals -----------------------------------------
         self.approval_service = ApprovalService(
@@ -317,6 +331,7 @@ class CoreApp:
             life=self.life,
             money=self.money,
             health=self.health,
+            hud=self.hud,
         )
         self.session_mgr = SessionManager(
             self.sessions, self.events, orchestrator,
@@ -354,6 +369,7 @@ class CoreApp:
             life=self.life,
             money=self.money,
             health=self.health,
+            hud=self.hud,
         )
 
         # -- clients ----------------------------------------------------------

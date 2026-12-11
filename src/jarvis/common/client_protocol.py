@@ -187,6 +187,42 @@ class CoreError(BaseModel):
     message: str
 
 
+# -- the HUD --------------------------------------------------------------------
+
+class ClientDisplay(BaseModel):
+    """A HUD page saying whether it is on screen. Sent when it opens and
+    whenever it is shown or hidden; JARVIS may only draw while at least
+    one HUD is visible."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    visible: bool
+
+
+class CoreHudPresence(BaseModel):
+    """The Core's answer to a display: is this HUD live."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    live: bool
+
+
+class CoreHudScene(BaseModel):
+    """A scene to draw, new or updated (same id replaces)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    scene: dict[str, Any]
+
+
+class CoreHudRemoved(BaseModel):
+    """Scenes closed or cleared."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    scene_ids: list[str]
+
+
 # -- kind registration --------------------------------------------------------
 
 CLIENT_HELLO = "client.hello"
@@ -195,6 +231,7 @@ CLIENT_AUDIO_CHUNK = "client.audio_chunk"
 CLIENT_AUDIO_END = "client.audio_end"
 CLIENT_INTERRUPT = "client.interrupt"
 CLIENT_COMMAND = "client.command"
+CLIENT_DISPLAY = "client.display"
 
 CORE_READY = "core.ready"
 CORE_ASSISTANT_DELTA = "core.assistant_delta"
@@ -206,6 +243,9 @@ CORE_STATUS = "core.status"
 CORE_NOTIFICATION = "core.notification"
 CORE_THINKING = "core.thinking"
 CORE_ERROR = "core.error"
+CORE_HUD_PRESENCE = "core.hud.presence"
+CORE_HUD_SCENE = "core.hud.scene"
+CORE_HUD_REMOVED = "core.hud.removed"
 
 register_kind(CLIENT_HELLO, ClientHello)
 register_kind(CLIENT_USER_MESSAGE, ClientUserMessage)
@@ -213,6 +253,7 @@ register_kind(CLIENT_AUDIO_CHUNK, ClientAudioChunk)
 register_kind(CLIENT_AUDIO_END, ClientAudioEnd)
 register_kind(CLIENT_INTERRUPT, ClientInterrupt)
 register_kind(CLIENT_COMMAND, ClientCommand)
+register_kind(CLIENT_DISPLAY, ClientDisplay)
 
 register_kind(CORE_READY, CoreReady)
 register_kind(CORE_ASSISTANT_DELTA, CoreAssistantDelta)
@@ -224,3 +265,6 @@ register_kind(CORE_STATUS, CoreStatus)
 register_kind(CORE_NOTIFICATION, CoreNotification)
 register_kind(CORE_THINKING, CoreThinking)
 register_kind(CORE_ERROR, CoreError)
+register_kind(CORE_HUD_PRESENCE, CoreHudPresence)
+register_kind(CORE_HUD_SCENE, CoreHudScene)
+register_kind(CORE_HUD_REMOVED, CoreHudRemoved)

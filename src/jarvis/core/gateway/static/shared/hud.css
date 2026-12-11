@@ -1,0 +1,100 @@
+/* ==========================================================================
+   The HUD - JARVIS's screen. Shared by the full page (/app/hud) and the
+   panel in the conversation. Scenes are cards, newest on top, pinned
+   first; blocks inside flow in one column or two.
+   ========================================================================== */
+
+.hud-root { display: flex; flex-direction: column; gap: 22px; }
+.hud-empty { color: var(--muted, #8a8a92); font-size: 15px; padding: 24px 0; }
+.hud-empty b { color: var(--ink, #ece5d8); font-weight: 600; }
+
+.hud-live {
+  font-family: var(--mono, monospace); font-size: 10px; font-weight: 600;
+  letter-spacing: 0.18em; text-transform: uppercase; color: var(--muted, #8a8a92);
+  white-space: nowrap;
+}
+.hud-live::before { content: "○ "; }
+.hud-live.live { color: #7fa37a; }
+.hud-live.live::before { content: "● "; }
+.hud-live.reconnecting { color: #c9a24f; }
+.hud-live.reconnecting::before { content: "◌ "; }
+
+.hud-scene {
+  border: 1px solid var(--rule, #3a3a40); background: var(--paper, #17171a);
+  scroll-margin-top: 64px;        /* clear of the sticky HUD bar when scrolled to */
+  animation: hud-in 0.35s ease-out;
+}
+.hud-scene.pinned { border-color: var(--accent-dim, #8f4842); }
+@keyframes hud-in { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; } }
+
+.hud-head {
+  display: flex; align-items: baseline; gap: 12px; padding: 10px 14px 8px;
+  border-bottom: 1px solid var(--rule, #3a3a40);
+}
+.hud-title { font-family: var(--serif, serif); font-size: 18px; font-weight: 600; margin-right: auto; }
+.hud-time { font-family: var(--mono, monospace); font-size: 10px; color: var(--muted, #8a8a92); }
+.hud-head button {
+  background: transparent; border: none; color: var(--muted, #8a8a92); cursor: pointer;
+  font-family: var(--mono, monospace); font-size: 10px; letter-spacing: 0.12em;
+  text-transform: uppercase; padding: 2px 0;
+}
+.hud-head button:hover { color: var(--accent, #d4685f); }
+
+.hud-blocks { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; padding: 14px; }
+/* Two columns at most: charts need the width. One on narrow screens. */
+.hud-blocks.grid { grid-template-columns: repeat(auto-fill, minmax(max(300px, calc(50% - 9px)), 1fr)); }
+.hud-block h3 {
+  font-family: var(--mono, monospace); font-size: 10px; font-weight: 600;
+  letter-spacing: 0.16em; text-transform: uppercase; color: var(--accent, #d4685f);
+  margin-bottom: 8px;
+}
+.hud-block.wide { grid-column: 1 / -1; }
+
+.hud-note { font-size: 16px; line-height: 1.55; }
+.hud-note ul { padding-left: 20px; }
+.hud-note p + p, .hud-note p + ul, .hud-note ul + p { margin-top: 6px; }
+
+.hud-stat .label {
+  font-family: var(--mono, monospace); font-size: 11px; color: var(--muted, #8a8a92);
+  letter-spacing: 0.08em; text-transform: uppercase;
+}
+.hud-stat .value { font-family: var(--serif, serif); font-size: 40px; font-weight: 600; line-height: 1.1; }
+.hud-stat .value small { font-size: 18px; color: var(--muted, #8a8a92); font-weight: 400; }
+.hud-stat .track {
+  height: 8px; background: var(--paper-raised, #1e1e22); border: 1px solid var(--rule, #3a3a40);
+  margin-top: 8px; position: relative;
+}
+.hud-stat .fill { position: absolute; inset: 0 auto 0 0; background: var(--bar, #c9b79c); }
+.hud-stat .fill.over { background: var(--accent, #d4685f); }
+.hud-stat .fill.met { background: #7fa37a; }
+.hud-stat .change { font-family: var(--mono, monospace); font-size: 12px; color: var(--muted, #8a8a92); margin-top: 6px; }
+
+.hud-chart { position: relative; height: 240px; }
+
+.hud-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.hud-table th {
+  font-family: var(--mono, monospace); font-size: 10px; letter-spacing: 0.12em;
+  text-transform: uppercase; color: var(--muted, #8a8a92); text-align: left;
+  border-bottom: 1px solid var(--rule, #3a3a40); padding: 4px 8px 4px 0;
+}
+.hud-table td { border-bottom: 1px solid #2a2a2f; padding: 5px 8px 5px 0; vertical-align: top; }
+.hud-table td.num { font-family: var(--mono, monospace); font-size: 13px; text-align: right; }
+.hud-table th.num { text-align: right; }
+
+.hud-map { height: 320px; border: 1px solid var(--rule, #3a3a40); }
+.hud-map .leaflet-popup-content { font-family: var(--serif, serif); font-size: 14px; }
+
+.hud-diagram { overflow-x: auto; text-align: center; }
+.hud-diagram svg { max-width: 100%; height: auto; }
+
+.hud-images { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 10px; }
+.hud-images.single { grid-template-columns: minmax(0, 1fr); }
+.hud-images figure { margin: 0; }
+.hud-images img {
+  width: 100%; max-height: 420px; object-fit: contain; background: var(--paper-raised, #1e1e22);
+  border: 1px solid var(--rule, #3a3a40); cursor: zoom-in; display: block;
+}
+.hud-images figcaption { font-size: 13px; color: var(--muted, #8a8a92); margin-top: 4px; }
+
+.hud-problem { font-family: var(--mono, monospace); font-size: 12px; color: var(--muted, #8a8a92); }
+.hud-problem pre { white-space: pre-wrap; margin-top: 6px; }

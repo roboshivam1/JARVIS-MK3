@@ -229,6 +229,7 @@ def assemble_system_prompt(
     profile_doc: str = "",
     rolling_summary: str = "",
     retrieved_memory: str = "",
+    hud: str = "",
 ) -> str:
     """Compose the system prompt from persona plus whatever context
     exists. Empty sections are skipped, never sent blank.
@@ -244,6 +245,10 @@ def assemble_system_prompt(
 
     Putting retrieval last keeps the expensive stable parts cacheable.
     Reversing this order would throw the cache away every turn.
+
+    The HUD section comes after all of it, and only exists on turns where
+    a HUD is open on a screen - so it never costs anything otherwise, and
+    never disturbs the cached prefix when it does appear.
     """
     sections = [persona]
     if profile_doc.strip():
@@ -257,4 +262,6 @@ def assemble_system_prompt(
             "Relevant things you know, retrieved for this message:\n"
             + retrieved_memory.strip()
         )
+    if hud.strip():
+        sections.append(hud.strip())
     return "\n\n".join(sections)

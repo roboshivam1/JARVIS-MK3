@@ -7,6 +7,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/app/static/hud.css">
 <style>
 /* ==========================================================================
    The Basement Gazette, as an interface.
@@ -313,6 +314,45 @@ body.dragging::after {
   outline: none;
 }
 
+/* -- the HUD -------------------------------------------------------------- */
+/* With the HUD on, it takes the right-hand side of the page and the
+   status sidebar steps aside (the HUD button brings it back). On a
+   phone the HUD is a full-screen sheet that pops up when JARVIS shows
+   something, and goes away with "Back to chat". */
+
+#hud-pane { display: none; border-left: 1px solid var(--rule); overflow-y: auto; min-height: 0; }
+.hud-bar {
+  display: flex; align-items: baseline; gap: 14px; padding: 12px 18px 10px;
+  border-bottom: 1px solid var(--rule); position: sticky; top: 0;
+  background: var(--paper); z-index: 2;
+}
+.hud-bar .name {
+  font-family: var(--mono); font-size: 11px; font-weight: 600; letter-spacing: 0.2em;
+  color: var(--accent); text-decoration: none;
+}
+.hud-bar .spacer { margin-right: auto; }
+.hud-bar button {
+  background: none; border: none; color: var(--muted); cursor: pointer;
+  font-family: var(--mono); font-size: 10px; letter-spacing: 0.12em; text-transform: uppercase;
+}
+.hud-bar button:hover { color: var(--accent); }
+#hud-back { display: none; }
+#hud-root { padding: 18px; }
+
+#hud-toggle {
+  background: none; border: none; cursor: pointer; padding: 0;
+  font-family: var(--mono); font-size: 11px; letter-spacing: 0.14em;
+  text-transform: uppercase; color: var(--muted);
+}
+#hud-toggle::before { content: "○ "; }
+body.hud-on #hud-toggle { color: var(--ink); }
+body.hud-on #hud-toggle.live { color: #7fa37a; }
+body.hud-on #hud-toggle.live::before { content: "● "; }
+
+body.hud-on main { grid-template-columns: minmax(360px, 1fr) minmax(0, 1.25fr); }
+body.hud-on aside { display: none; }
+body.hud-on #hud-pane { display: block; }
+
 /* -- phone ----------------------------------------------------------------- */
 
 @media (max-width: 760px) {
@@ -325,11 +365,20 @@ body.dragging::after {
   body.show-panel aside { display: block; }
   body.show-panel #transcript { display: none; }
 
+  body.hud-on main { grid-template-columns: 1fr; }
+  body.hud-on #hud-pane { display: none; }
+  body.hud-on.hud-open #hud-pane {
+    display: block; position: fixed; inset: 0; z-index: 20; border: none;
+    background: var(--paper); padding-bottom: env(safe-area-inset-bottom);
+  }
+  body.hud-open #hud-back { display: inline; }
+  #hud-root { padding: 12px; }
+
   #transcript { padding: 16px 16px 12px; }
   .turn { margin-bottom: 22px; }
   .body { font-size: 16px; }
 
-  header { padding: 10px 16px 8px; gap: 14px; }
+  header { padding: 10px 16px 8px; gap: 14px; flex-wrap: wrap; row-gap: 6px; }
   header a.nav { letter-spacing: 0.08em; }
   .masthead { font-size: 14px; letter-spacing: 0.28em; }
   .dateline { display: none; }
@@ -384,11 +433,23 @@ body.dragging::after {
   <a class="nav" href="/app/money">Money</a>
   <a class="nav" href="/app/projects">Projects</a>
   <a class="nav" href="/app/people">People</a>
+  <a class="nav" href="/app/hud">HUD</a>
   <span class="connection" id="connection">connecting</span>
+  <button id="hud-toggle" title="Show or hide the HUD beside the conversation">HUD</button>
 </header>
 
 <main>
   <div id="transcript"></div>
+  <section id="hud-pane">
+    <div class="hud-bar">
+      <a class="name" href="/app/hud" title="Open the HUD on its own">HUD</a>
+      <span class="hud-live" id="hud-live">Off</span>
+      <span class="spacer"></span>
+      <button id="hud-clear" title="Close every scene that is not pinned">Clear</button>
+      <button id="hud-back">Back to chat</button>
+    </div>
+    <div id="hud-root"></div>
+  </section>
   <aside>
     <div class="panel">
       <h2>Machines</h2>
@@ -442,6 +503,7 @@ body.dragging::after {
   <input type="file" id="file-input" multiple hidden>
 </footer>
 
+<script src="/app/static/hud.js"></script>
 <script>
 /* ==========================================================================
    No framework, on purpose. This is six hundred readable lines rather
@@ -478,6 +540,7 @@ $('token-input').addEventListener('keydown', (event) => {
   refreshProjects();
   refreshMoney();
   refreshHealth();
+  hud.load();
   connect();
 });
 
@@ -503,6 +566,9 @@ function connect() {
 
   socket.onclose = () => {
     setConnection('offline', false);
+    hudReady = false;
+    hudReported = null;
+    if (hudOn) hudPresence('reconnecting');
     // Reconnect with backoff: a closed laptop lid or a Core restart
     // should heal itself without a page refresh.
     setTimeout(connect, state.reconnectDelay);
@@ -528,6 +594,8 @@ function handle(envelope) {
     setConnection('live', true);
     state.reconnectDelay = 1000;
     refreshStatus();
+    hudReady = true;
+    reportHud(true);
   }
   else if (kind === 'core.assistant_delta') appendDelta(payload.text);
   else if (kind === 'core.assistant_done') finishTurn();
@@ -543,6 +611,9 @@ function handle(envelope) {
   else if (kind === 'core.notification') addNotice(payload);
   else if (kind === 'core.status') renderStatus(payload.payload);
   else if (kind === 'core.error') addNotice({ text: payload.message, priority: 2 });
+  else if (kind === 'core.hud.presence') hudPresence(payload.live ? 'live' : 'idle');
+  else if (kind === 'core.hud.scene') hudScene(payload.scene);
+  else if (kind === 'core.hud.removed') hud.remove(payload.scene_ids);
 }
 
 function setConnection(text, live) {
@@ -1197,6 +1268,68 @@ $('input').addEventListener('input', (event) => {
   event.target.style.height = Math.min(event.target.scrollHeight, 160) + 'px';
 });
 
+// -- the HUD ----------------------------------------------------------------
+// JARVIS may draw only while a HUD is on screen. This page counts as one
+// while the HUD is switched on here AND the page is visible; hidden tab,
+// locked phone or HUD switched off, and it is not live - straight away.
+
+const hud = JarvisHUD.create($('hud-root'), { token: () => state.token });
+const phone = window.matchMedia('(max-width: 760px)');
+let hudOn = localStorage.getItem('jarvis_hud') !== 'off';
+let hudReady = false;
+let hudReported = null;
+
+function hudPresence(name) {
+  JarvisHUD.presence($('hud-live'), hudOn ? name : 'off');
+  $('hud-toggle').classList.toggle('live', hudOn && name === 'live');
+}
+
+function reportHud(force) {
+  if (!hudReady) return;
+  const visible = hudOn && document.visibilityState === 'visible';
+  if (!force && visible === hudReported) return;
+  hudReported = visible;
+  send('client.display', { visible });
+  if (!hudOn) hudPresence('off');
+}
+
+function setHud(on) {
+  hudOn = on;
+  localStorage.setItem('jarvis_hud', on ? 'on' : 'off');
+  document.body.classList.toggle('hud-on', on);
+  if (!on) document.body.classList.remove('hud-open');
+  reportHud(true);
+  setTimeout(() => hud.resize(), 50);
+}
+
+function hudScene(scene) {
+  hud.upsert(scene);
+  // On a phone the HUD pops up by itself when something new arrives.
+  if (hudOn && phone.matches) {
+    document.body.classList.add('hud-open');
+    setTimeout(() => hud.resize(), 50);
+  }
+}
+
+$('hud-toggle').onclick = () => {
+  if (phone.matches && hudOn && !document.body.classList.contains('hud-open')) {
+    document.body.classList.add('hud-open');       // on a phone: first tap opens it
+    setTimeout(() => hud.resize(), 50);
+    return;
+  }
+  setHud(!hudOn);
+};
+$('hud-back').onclick = () => document.body.classList.remove('hud-open');
+$('hud-clear').onclick = () => fetch('/hud-data/clear', {
+  method: 'POST', headers: { Authorization: `Bearer ${state.token}` },
+});
+document.addEventListener('visibilitychange', () => {
+  reportHud(false);
+  if (document.visibilityState === 'visible') hud.resize();
+});
+document.body.classList.toggle('hud-on', hudOn);
+hudPresence(hudOn ? 'idle' : 'off');
+
 // -- boot -------------------------------------------------------------------
 
 $('dateline').textContent = new Date().toLocaleDateString([], {
@@ -1205,6 +1338,7 @@ $('dateline').textContent = new Date().toLocaleDateString([], {
 
 if (state.token) {
   $('gate').style.display = 'none';
+  hud.load();
   connect();
 } else {
   showGate();

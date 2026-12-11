@@ -63,6 +63,7 @@ from jarvis.core.life.service import LifeService
 from jarvis.core.money.plutus import ask_plutus
 from jarvis.core.health.hygieia import ask_hygieia
 from jarvis.core.health.service import HealthService
+from jarvis.core.hud.service import HudService
 from jarvis.core.money.service import MoneyService
 from jarvis.core.life.service import ReportFailed as LifeReportFailed
 from jarvis.jobs.projects import DOCUMENT_JOB_TYPE as PROJECT_DOCUMENT_JOB
@@ -299,6 +300,18 @@ class _HygieiaArgs(BaseModel):
     )
 
 
+class _HudShowArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: str = Field(min_length=1, max_length=80)
+    blocks: list[dict[str, Any]] = Field(
+        min_length=1, max_length=8,
+        description="Blocks in the HUD language: each has a 'type' (note, stat, chart, "
+                    "table, map, diagram, image).")
+    layout: Literal["stack", "grid"] = "stack"
+    replace: str | None = Field(None, description="A scene id to update instead.")
+
+
 class _ReelRefArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -343,6 +356,7 @@ class Orchestrator:
         life: "LifeService | None" = None,
         money: "MoneyService | None" = None,
         health: "HealthService | None" = None,
+        hud: "HudService | None" = None,
     ) -> None:
         self._llm = llm
         self._settings = settings
@@ -362,10 +376,11 @@ class Orchestrator:
         self._life = life
         self._money = money
         self._health = health
+        self._hud = hud
 
     # -- per-turn toolset -----------------------------------------------------
 
-    def _build_toolset(self, session_id: str, trace_id: str) -> Toolset:
+    def _build_toolset(self, session_id: str, trace_id: str, *, hud: bool = False) -> Toolset:
         tools = Toolset(guard=self._guard, actor=ACTOR)
 
         async def get_time(_: _NoArgs) -> str:
@@ -1031,6 +1046,35 @@ class Orchestrator:
                 handler=reel_mark_posted,
             ))
 
+        # The HUD, last: only on turns where a screen shows it, so the
+        # rest of the toolset (and the cache built on it) stays the same.
+        if hud and self._hud is not None:
+            screen = self._hud
+
+            async def hud_show(args: _HudShowArgs) -> str:
+                return await screen.show(args.title, args.blocks, layout=args.layout,
+                                         replace=args.replace)
+
+            tools.register(InlineTool(
+                name="hud_show",
+                description=("Show a scene on the HUD (your screen): a title and blocks in "
+                             "the HUD language from your instructions. replace=<scene id> "
+                             "updates a scene instead of adding one."),
+                args_model=_HudShowArgs,
+                handler=hud_show,
+            ))
+
+            async def hud_clear(_: _NoArgs) -> str:
+                closed = await screen.clear()
+                return f"Cleared {closed} scene(s) from the HUD; pinned ones stay."
+
+            tools.register(InlineTool(
+                name="hud_clear",
+                description="Clear the HUD (pinned scenes stay).",
+                args_model=_NoArgs,
+                handler=hud_clear,
+            ))
+
         return tools
 
     # -- one reply ------------------------------------------------------------
@@ -1049,18 +1093,22 @@ class Orchestrator:
         """Produce one reply to an assembled conversation. The session
         manager owns storage, retrieval, and context; this owns only
         thinking."""
+        # The HUD exists for this turn only if a screen shows it right
+        # now. Decided once, here, so the tools and the instructions agree.
+        hud_live = self._hud is not None and self._hud.live
         system = assemble_system_prompt(
             profile_doc=profile_doc,
             rolling_summary=rolling_summary,
             retrieved_memory=retrieved_memory,
+            hud=await self._hud.instructions() if hud_live and self._hud else "",
         )
-        
+
         return await run_agent_loop(
             self._llm,
             Tier.REASONER,
             system,
             messages,
-            self._build_toolset(session_id, trace_id),
+            self._build_toolset(session_id, trace_id, hud=hud_live),
             actor=ACTOR,
             trace_id=trace_id,
             on_text=on_text,

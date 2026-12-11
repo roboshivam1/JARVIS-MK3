@@ -29,6 +29,7 @@ from typing import Any
 
 from fastapi import Depends, FastAPI, HTTPException, UploadFile, WebSocket
 from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 
 # Generous but bounded. A dataset large enough to blow this is a
 # dataset that should be trimmed before an agent looks at it.
@@ -58,6 +59,8 @@ from jarvis.core.gateway.projects_routes import projects_router
 from jarvis.core.gateway.life_routes import life_router
 from jarvis.core.gateway.money_routes import money_router
 from jarvis.core.gateway.health_routes import health_router
+from jarvis.core.gateway.hud_routes import hud_router
+from jarvis.core.hud.service import HudService
 from jarvis.core.people.service import PeopleService
 from jarvis.core.db.repos.projects import ProjectsRepo
 from jarvis.core.projects.service import ProjectService
@@ -107,6 +110,8 @@ class GatewayDeps:
     money: "MoneyService | None" = None
     # Health (HYGIEIA).
     health: "HealthService | None" = None
+    # The HUD, JARVIS's screen.
+    hud: "HudService | None" = None
 
 
 async def build_status_snapshot(deps: GatewayDeps) -> dict[str, Any]:
@@ -224,6 +229,23 @@ def create_app(deps: GatewayDeps) -> FastAPI:
             media_type="text/html",
         )
 
+    @app.get("/app/hud")
+    async def hud_page() -> FileResponse:
+        """The HUD, full screen: JARVIS's display. Its data comes over the
+        client socket and /hud-data, both authenticated."""
+        return FileResponse(
+            Path(__file__).parent / "static" / "hud.html",
+            media_type="text/html",
+        )
+
+    # The HUD's script and the drawing libraries it bundles (charts, maps,
+    # diagrams). Shipped with JARVIS rather than loaded from the internet:
+    # the HUD works on the tailnet alone, and nothing third-party runs on
+    # the owner's screen that was not reviewed into the repo.
+    app.mount("/app/static", StaticFiles(directory=Path(__file__).parent / "static" / "shared",
+                                check_dir=False),
+              name="static")
+
     @app.get("/app/people-directory.js")
     async def people_directory_js() -> FileResponse:
         """The Directory half of the people page, split out of the HTML
@@ -286,6 +308,7 @@ def create_app(deps: GatewayDeps) -> FastAPI:
             approvals=deps.approvals,
             transcriber=deps.transcriber,
             speaker=deps.speaker,
+            hud=deps.hud,
         )
         await connection.run()
 
@@ -354,5 +377,8 @@ def create_app(deps: GatewayDeps) -> FastAPI:
 
     if deps.health is not None:
         app.include_router(health_router(deps.health, auth))
+
+    if deps.hud is not None:
+        app.include_router(hud_router(deps.hud, auth))
 
     return app
