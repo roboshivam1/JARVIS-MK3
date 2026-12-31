@@ -60,6 +60,8 @@ from jarvis.core.db.repos.watchers import WatchersRepo
 from jarvis.core.gateway.clients import ClientRegistry
 from jarvis.core.gateway.http import GatewayDeps, build_status_snapshot, create_app
 from jarvis.core.initiative.brief import BRIEF_JOB_TYPE, BRIEF_SCHEDULE, BriefService
+from jarvis.jobs.hud import register_hud_jobs
+from jarvis.core.plan.usage import PlanUsage, register_plan_jobs
 from jarvis.core.queue.claude_code import ClaudeCodeRouter
 from jarvis.core.db.repos.projects import ProjectsRepo
 from jarvis.core.projects.service import ProjectService
@@ -132,6 +134,7 @@ class CoreApp:
         self.reels: ReelService | None = None
         self.brief: BriefService | None = None
         self.router: ClaudeCodeRouter | None = None
+        self.plan: PlanUsage | None = None
         self.projects_repo: ProjectsRepo | None = None
         self.projects: ProjectService | None = None
         self.life_repo: LifeRepo | None = None
@@ -303,6 +306,7 @@ class CoreApp:
         register_life_jobs(self.registry, self.life, self.sessions, self.notifications)
         register_money_jobs(self.registry, self.money, self.sessions, self.notifications)
         register_health_jobs(self.registry, self.health, self.sessions, self.notifications)
+        register_hud_jobs(self.registry, self.llm, self.hud)
 
         # -- reels ------------------------------------------------------------
         self.reels = ReelService(
@@ -313,9 +317,15 @@ class CoreApp:
             sessions=self.sessions,
         )
 
-        # -- the Claude Code shift --------------------------------------------
+        # -- the Claude Code shift, and the owner's plan budget ---------------
+        self.plan = PlanUsage(
+            self.db, self.jobs, self.approvals, self.events, self.settings.tz,
+            budget_pct=self.settings.plan_budget_pct,
+            question_minutes=self.settings.plan_question_minutes,
+        )
+        register_plan_jobs(self.registry, self.plan)
         self.router = ClaudeCodeRouter(
-            self.db, self.jobs, self.workers, self.registry)
+            self.db, self.jobs, self.workers, self.registry, plan=self.plan)
 
         # -- conversation -----------------------------------------------------
         orchestrator = Orchestrator(
@@ -332,6 +342,7 @@ class CoreApp:
             money=self.money,
             health=self.health,
             hud=self.hud,
+            plan=self.plan,
         )
         self.session_mgr = SessionManager(
             self.sessions, self.events, orchestrator,

@@ -71,3 +71,26 @@ class HudRepo:
         await self._db.execute(
             "INSERT OR REPLACE INTO hud_places (query, lat, lon, label, looked_up_ts) "
             "VALUES (?, ?, ?, ?, ?)", (query, lat, lon, label, utc_now().isoformat()))
+
+    # -- saved scenes: recalled by name, drawn again with today's numbers ------
+
+    async def save_named(self, name: str, title: str, spec: dict[str, Any]) -> None:
+        now = utc_now().isoformat()
+        await self._db.execute(
+            "INSERT INTO hud_saved (name, title, spec, created_ts, used_ts) "
+            "VALUES (?, ?, ?, ?, ?) ON CONFLICT(name) DO UPDATE SET title = excluded.title, "
+            "spec = excluded.spec, used_ts = excluded.used_ts",
+            (name, title, json.dumps(spec), now, now))
+
+    async def get_named(self, name: str) -> dict[str, Any] | None:
+        row = await self._db.query_one("SELECT * FROM hud_saved WHERE name = ?", (name,))
+        if row is None:
+            return None
+        await self._db.execute("UPDATE hud_saved SET used_ts = ? WHERE name = ?",
+                               (utc_now().isoformat(), name))
+        return {"name": row["name"], "title": row["title"], "spec": json.loads(row["spec"])}
+
+    async def named(self, limit: int = 20) -> list[dict[str, str]]:
+        rows = await self._db.query(
+            "SELECT name, title FROM hud_saved ORDER BY used_ts DESC LIMIT ?", (limit,))
+        return [{"name": r["name"], "title": r["title"]} for r in rows]

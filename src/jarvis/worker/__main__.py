@@ -101,6 +101,7 @@ def build_registry(settings: WorkerSettings) -> JobTypeRegistry:
     register_claude_jobs(
         registry, settings.claude_bin,
         _Path(settings.workspace_dir).expanduser(), settings.capabilities,
+        core_url=settings.core_url,
     )
     return registry
 

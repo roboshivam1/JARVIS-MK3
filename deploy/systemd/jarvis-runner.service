@@ -1,0 +1,51 @@
+# =============================================================================
+# deploy/systemd/jarvis-runner.service - Claude Code on the owner's plan
+#
+# The worker program, run on the server as its own user (claude-runner)
+# with the one capability "claude-plan": research, writing, code when the
+# Mac is away, and HUD scenes - all through Claude Code, on the owner's
+# Claude subscription. Setup: deploy/runner-setup.md.
+#
+# What it holds: /etc/jarvis/runner.env (root-owned, 600), read by systemd
+# before it drops to claude-runner:
+#   JARVIS_WORKER_TOKEN       the RUNNER token - opens the worker socket
+#                             for plan work and nothing else
+#   CLAUDE_CODE_OAUTH_TOKEN   from `claude setup-token` - plan inference only
+# What it cannot touch: the Core's .env and its database.
+# =============================================================================
+
+[Unit]
+Description=JARVIS MK3 Claude Code runner (the plan lane)
+After=network-online.target jarvis-core.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=claude-runner
+Group=claude-runner
+WorkingDirectory=/home/claude-runner
+EnvironmentFile=/etc/jarvis/runner.env
+Environment=JARVIS_WORKER_ID=vps-runner
+Environment=JARVIS_CAPABILITIES_RAW=claude-plan
+Environment=JARVIS_MAX_CONCURRENCY=2
+Environment=JARVIS_WORKSPACE_DIR=/home/claude-runner/workspace
+Environment=JARVIS_CLAUDE_BIN=/home/claude-runner/.local/bin/claude
+Environment=PATH=/home/claude-runner/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/opt/jarvis/app/.venv/bin/python -m jarvis.worker
+
+Restart=always
+RestartSec=5
+StartLimitIntervalSec=600
+StartLimitBurst=5
+KillSignal=SIGTERM
+TimeoutStopSec=30
+
+# The Core's secrets and records are out of reach, whatever runs here.
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/home/claude-runner
+InaccessiblePaths=/opt/jarvis/data /opt/jarvis/app/.env
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

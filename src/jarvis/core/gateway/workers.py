@@ -81,6 +81,8 @@ from jarvis.core.queue.dispatcher import fail_permanently, requeue_or_fail
 from jarvis.core.queue.registry import JobTypeRegistry
 from jarvis.core.queue.registry_workers import ConnectedWorker, WorkerRegistry
 
+RUNNER_CAPABILITY = "claude-plan"
+
 log = get_logger("core.gateway.workers")
 
 SOURCE = "core.workers"
@@ -117,9 +119,11 @@ class WorkerConnection:
         artifacts: ArtifactsRepo,
         job_types: JobTypeRegistry,
         approvals: "ApprovalService | None" = None,
+        runner_token: str = "",
     ) -> None:
         self._ws = websocket
         self._expected_token = expected_token
+        self._runner_token = runner_token
         self._registry = registry
         self._jobs = jobs
         self._events = events
@@ -167,19 +171,27 @@ class WorkerConnection:
             return False
 
         # Timing-safe, same reasoning as the HTTP gateway: comparison
-        # duration must not leak how much of a guess was correct.
-        if not self._expected_token or not secrets.compare_digest(
-            hello.token, self._expected_token
-        ):
+        # duration must not leak how much of a guess was correct. The
+        # runner's token (the Claude Code runner on the server) opens
+        # this socket and nothing else, and only for plan work: whatever
+        # it claims, it is given the one capability "claude-plan".
+        capabilities = set(hello.capabilities)
+        full = bool(self._expected_token) and secrets.compare_digest(
+            hello.token, self._expected_token)
+        runner = (not full and bool(self._runner_token)
+                  and secrets.compare_digest(hello.token, self._runner_token))
+        if not (full or runner):
             log.warning("worker presented a bad token", extra={
                 "worker_id": hello.worker_id,
             })
             await self._send_error("invalid token")
             return False
+        if runner:
+            capabilities &= {RUNNER_CAPABILITY}
 
         self._worker = ConnectedWorker(
             worker_id=hello.worker_id,
-            capabilities=set(hello.capabilities),
+            capabilities=capabilities,
             max_concurrency=hello.max_concurrency,
             version=hello.version,
         )

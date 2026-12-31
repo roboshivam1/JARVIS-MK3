@@ -167,6 +167,15 @@ class CoreSettings(CommonSettings):
     health_checkin_cron: str = "0 17 * * *"
     health_review_cron: str = "30 10 * * 0"
 
+    # -- the owner's Claude plan ----------------------------------------------
+    # Heavy work runs on the owner's Claude subscription through Claude
+    # Code. Past this share of a usage window, JARVIS asks before using
+    # more; unanswered or refused, work goes to the API until the window
+    # resets. At 100% it goes to the API without asking.
+    plan_budget_pct: int = 70
+    # How long that question waits for an answer.
+    plan_question_minutes: int = 15
+
     # -- Backups -------------------------------------------------------------
 
     # When the nightly backup runs. After the sleep cycle, so the day's
@@ -202,6 +211,13 @@ class CoreSettings(CommonSettings):
     # "refuse all authed requests" - a forgotten token fails CLOSED, never
     # open.
     gateway_token: SecretStr = SecretStr("")
+
+    # A second secret, for the Claude Code runner that lives on this same
+    # server. It opens the worker socket and nothing else - not the web
+    # client, not the data APIs - so the one process that runs model-
+    # written commands never holds the key to everything. Empty: the
+    # runner must use the gateway token, like the Mac.
+    runner_token: SecretStr = SecretStr("")
 
     # -- Telegram ------------------------------------------------------------
 

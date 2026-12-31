@@ -19,6 +19,11 @@
 
 from __future__ import annotations
 
+import hashlib
+import hmac
+import json
+import re
+import secrets
 from typing import TYPE_CHECKING, Any, Protocol
 
 from pydantic import BaseModel, ValidationError
@@ -62,6 +67,9 @@ class HudService:
         self._places = places
         self._artifacts = artifacts
         self._displays: dict[str, tuple[Display, bool]] = {}
+        # Signs the one-job tokens the Claude Code runner draws with. New
+        # each start: a restart simply voids tokens of jobs in flight.
+        self._key = secrets.token_bytes(32)
 
     # -- presence ---------------------------------------------------------------
 
@@ -93,14 +101,67 @@ class HudService:
 
     # -- what JARVIS is told ------------------------------------------------------
 
-    async def instructions(self) -> str:
-        """The HUD section of his system prompt - only on live turns."""
+    async def instructions(self, *, delegate: bool = False) -> str:
+        """The HUD section of his system prompt - only on live turns.
+
+        delegate: scenes are drawn by Claude Code on the owner's plan, so
+        JARVIS needs only the short guide, not the language and views."""
         on_screen = await self.repo.recent(limit=5)
-        lines = [HUD_GUIDE, "Views:", catalogue(self.sources)]
+        lines = ([DELEGATE_GUIDE] if delegate
+                 else [HUD_GUIDE, "Views:", catalogue(self.sources)])
+        saved = await self.repo.named(limit=12)
+        if saved:
+            lines.append("Saved scenes (hud_recall): " + "; ".join(
+                f"{s['name']} ({s['title']})" for s in saved))
         if on_screen:
             lines.append("On the HUD now (newest first): " + "; ".join(
                 f"{s['id']} \"{s['title']}\"" for s in on_screen))
         return "\n".join(lines)
+
+    # -- drawing on the owner's plan ------------------------------------------------
+
+    def job_token(self, job_id: str) -> str:
+        """A token that lets one HUD job draw - and nothing else."""
+        return hmac.new(self._key, job_id.encode(), hashlib.sha256).hexdigest()
+
+    def check(self, job_id: str, token: str) -> bool:
+        return bool(token) and hmac.compare_digest(self.job_token(job_id), token)
+
+    def language(self) -> str:
+        """What the drawer is told: the language and today's views."""
+        return "\n".join([HUD_LANGUAGE, "Views:", catalogue(self.sources)])
+
+    async def peek(self, ref: dict[str, Any], shape: str | None = None) -> str:
+        """A view's numbers, for the drawer to decide what to show. The
+        same summaries the HUD draws - never the rows under them."""
+        error = ""
+        for each in ([shape] if shape else ["table", "chart", "stat"]):
+            try:
+                data = await resolve(self.sources, ref, each)
+                break
+            except ViewError as exc:
+                error = str(exc)
+        else:
+            return f"error: {error}"
+        text = json.dumps(data, ensure_ascii=False, default=str)
+        return text[:4000]
+
+    async def save_as(self, name: str, scene_id: str) -> str:
+        name = _slug(name)
+        saved = await self.repo.get(scene_id)
+        if not name or saved is None:
+            return "error: give a short name and a scene id that is on the HUD"
+        await self.repo.save_named(name, saved["title"], saved["spec"])
+        return f"Saved as {name}; JARVIS can recall it with no drawing."
+
+    async def recall(self, name: str) -> str:
+        saved = await self.repo.get_named(_slug(name))
+        if saved is None:
+            names = ", ".join(s["name"] for s in await self.repo.named()) or "none yet"
+            return f"No saved scene called {name}. Saved: {names}."
+        spec = saved["spec"]
+        return await self.show(spec.get("title", saved["title"]), spec.get("blocks", []),
+                               layout=spec.get("layout", "stack"))
 
     # -- showing ------------------------------------------------------------------
 
@@ -324,13 +385,23 @@ def _table_note(table: dict[str, Any]) -> str:
     return f"Table: {len(rows)} row(s)" + (f", starting {first}." if first else ".")
 
 
-HUD_GUIDE = """\
+def _slug(name: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:40]
+
+
+DELEGATE_GUIDE = """\
 The HUD - your screen - is open in front of the owner right now. Use it when a
 picture beats words: more than three numbers, trends, comparisons, places,
-structure, things to look at. Not for single facts or chat. After hud_show,
-reply with ONE short line ("It's on the HUD, sir - spending's up 18%."); never
-read the visual out. To change something already shown, pass replace=<its id>.
+structure, things to look at. Not for single facts or chat.
+- A saved scene that fits: hud_recall(name) - instant, today's numbers.
+- Otherwise hud_request(brief): say what to show, for which period, and what
+  matters; a designer draws it from his records in a few seconds.
+  replace=<scene id> to change a scene already shown.
+Then reply with ONE short line ("Putting it on the HUD, sir."); never read a
+visual out. hud_clear removes scenes."""
 
+
+HUD_LANGUAGE = """\
 hud_show(title, blocks, layout="stack"|"grid", replace=null). Each block is an
 object with "type" and an optional "title":
 - note {text}: a few lines; **bold**, *italic*, "- " lists
@@ -344,3 +415,15 @@ object with "type" and an optional "title":
 - image {images: [{artifact: "<id>"} or {url: "https://..."}, with caption]}
 "data": {"view": "<name>", ...params} fills a block from his records - always
 prefer it to typing numbers you were told. hud_clear removes scenes."""
+
+
+HUD_GUIDE_HEAD = """\
+The HUD - your screen - is open in front of the owner right now. Use it when a
+picture beats words: more than three numbers, trends, comparisons, places,
+structure, things to look at. Not for single facts or chat. After hud_show,
+reply with ONE short line ("It's on the HUD, sir - spending's up 18%."); never
+read the visual out. To change something already shown, pass replace=<its id>.
+
+"""
+
+HUD_GUIDE = HUD_GUIDE_HEAD + HUD_LANGUAGE

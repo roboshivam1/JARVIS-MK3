@@ -100,11 +100,13 @@ class NotificationsRepo:
     async def job_ids_awaiting_notification(self, limit: int = 20) -> list[str]:
         """Finished jobs that belong to a conversation and have no
         notification yet. Cancelled jobs are excluded: the owner
-        cancelled them and does not need telling."""
+        cancelled them and does not need telling. So are HUD scenes that
+        were drawn: the scene on his screen is the news."""
         rows = await self._db.query(
             "SELECT j.id AS job_id FROM jobs j "
             "WHERE j.session_id IS NOT NULL "
             "AND j.status IN ('succeeded', 'failed') "
+            "AND NOT (j.type LIKE 'hud.%' AND j.status = 'succeeded') "
             "AND NOT EXISTS ("
             "  SELECT 1 FROM notifications n WHERE n.job_id = j.id"
             ") ORDER BY j.id ASC LIMIT ?",

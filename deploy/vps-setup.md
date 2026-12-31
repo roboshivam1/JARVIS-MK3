@@ -169,8 +169,10 @@ Watch the logs live:
 
     cd /opt/jarvis/app
     git pull
-    uv pip install -e .            # in case deps changed
-    sudo systemctl restart jarvis-core
+    uv sync --locked --extra voice --extra worker
+    sudo systemctl restart jarvis-core jarvis-runner
+
+(jarvis-runner exists once the plan lane is set up: deploy/runner-setup.md.)
 
 Migrations run automatically at boot; data is untouched in /opt/jarvis/data.
 

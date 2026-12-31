@@ -227,6 +227,8 @@ class ClaudeResult:
     cost_usd: float | None
     # Commands Claude Code tried and the allow-list refused, as written.
     denials: list[str] = field(default_factory=list)
+    # The plan's usage windows, when the run reported them (stream-json).
+    plan: dict[str, Any] | None = None
 
     @property
     def ok(self) -> bool:

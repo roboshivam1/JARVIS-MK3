@@ -40,7 +40,7 @@ from jarvis.agentloop.loop import LoopResult, run_agent_loop
 from jarvis.agentloop.guard import Guard
 from jarvis.agentloop.policies import create_guard
 from jarvis.agentloop.toolset import InlineTool, Toolset
-from jarvis.common.ids import is_ulid
+from jarvis.common.ids import is_ulid, new_ulid
 from jarvis.common.jobs import Job, JobStatus
 from jarvis.common.settings import CoreSettings
 from jarvis.core.db.repos.events import EventsRepo
@@ -64,13 +64,14 @@ from jarvis.core.money.plutus import ask_plutus
 from jarvis.core.health.hygieia import ask_hygieia
 from jarvis.core.health.service import HealthService
 from jarvis.core.hud.service import HudService
+from jarvis.core.plan.usage import PlanUsage
 from jarvis.core.money.service import MoneyService
 from jarvis.core.life.service import ReportFailed as LifeReportFailed
 from jarvis.jobs.projects import DOCUMENT_JOB_TYPE as PROJECT_DOCUMENT_JOB
 from jarvis.core.reels.service import BriefRejected, ReelBusy, ReelService
 from jarvis.core.queue.dispatcher import cancel_job as queue_cancel_job
 from jarvis.core.queue.claude_code import ClaudeCodeRouter
-from jarvis.jobs.claude_code import ROUTES
+from jarvis.jobs.claude_code import HUD_CC, PLAN, ROUTES
 from jarvis.core.queue.registry import JobTypeRegistry
 from jarvis.llm.layer import LLMLayer, TextCallback
 from jarvis.llm.tiers import Tier
@@ -86,7 +87,6 @@ _SUBAGENT_JOBS: dict[str, str] = {
 }
 
 # The Claude Code versions, for saying which way a job went.
-_CLAUDE_CODE_TYPES = frozenset(cc for cc, _ in ROUTES.values())
 
 class _NoArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -300,6 +300,35 @@ class _HygieiaArgs(BaseModel):
     )
 
 
+class _HudRequestArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    brief: str = Field(min_length=10, max_length=1200,
+                       description="What to show and why: the question, the period, the "
+                                   "numbers that matter, anything he asked for.")
+    replace: str | None = Field(None, description="A scene id on the HUD to change.")
+
+
+class _HudRecallArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=60)
+
+
+def _last_words(messages: list[dict[str, Any]]) -> str:
+    """The owner's latest message, as text."""
+    for message in reversed(messages):
+        if message.get("role") != "user":
+            continue
+        content = message.get("content")
+        if isinstance(content, str):
+            return content
+        if isinstance(content, list):
+            return " ".join(str(b.get("text", "")) for b in content
+                            if isinstance(b, dict) and b.get("type") == "text")
+    return ""
+
+
 class _HudShowArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -357,6 +386,7 @@ class Orchestrator:
         money: "MoneyService | None" = None,
         health: "HealthService | None" = None,
         hud: "HudService | None" = None,
+        plan: "PlanUsage | None" = None,
     ) -> None:
         self._llm = llm
         self._settings = settings
@@ -377,10 +407,12 @@ class Orchestrator:
         self._money = money
         self._health = health
         self._hud = hud
+        self._plan = plan
 
     # -- per-turn toolset -----------------------------------------------------
 
-    def _build_toolset(self, session_id: str, trace_id: str, *, hud: bool = False) -> Toolset:
+    def _build_toolset(self, session_id: str, trace_id: str, *, hud: str = "",
+                       words: str = "") -> Toolset:
         tools = Toolset(guard=self._guard, actor=ACTOR)
 
         async def get_time(_: _NoArgs) -> str:
@@ -403,13 +435,18 @@ class Orchestrator:
                 "brief" if args.agent in ("researcher", "writer") else "task"
             )
             payload: dict[str, Any] = {payload_key: args.brief}
-            # Claude Code on the Mac when it is online, the API otherwise.
-            routed = (self._router.route(args.agent, args.brief)
+            # Claude Code on the owner's plan when a machine can run it and
+            # the budget allows; the API otherwise.
+            routed = (await self._router.route(args.agent, args.brief)
                       if self._router is not None else None)
+            requires = None
+            not_before = None
+            via = ""
+            note = ""
             if routed is not None:
-                job_type, payload = routed
-            via = (" via Claude Code on the Mac" if job_type in _CLAUDE_CODE_TYPES
-                   else "")
+                job_type, payload = routed.job_type, routed.payload
+                requires, not_before = routed.requires, routed.not_before
+                via, note = routed.via, routed.note
             spec = self._registry.get(job_type)
             if spec is None:
                 return (
@@ -420,15 +457,19 @@ class Orchestrator:
                 type=job_type,
                 payload=payload,
                 priority=args.priority,
-                requires=spec.requires,
+                requires=requires if requires is not None else spec.requires,
+                not_before=not_before,
                 session_id=session_id,   # so the result finds its way back
                 trace_id=trace_id,       # one trace: turn -> job -> model calls
             )
             await self._jobs.create(job)
+            if routed is not None and routed.held and self._plan is not None:
+                await self._plan.hold(job.id)
             return (
-                f"Job {job.id} enqueued for {args.agent}{via}. It runs in the "
-                f"background; the owner will be told when it finishes. "
-                f"Acknowledge briefly and move on - do not wait."
+                f"Job {job.id} enqueued for {args.agent}{via}"
+                + (f" ({note})" if note else "")
+                + ". It runs in the background; the owner will be told when it "
+                f"finishes. Acknowledge briefly and move on - do not wait."
             )
 
         tools.register(InlineTool(
@@ -1046,9 +1087,73 @@ class Orchestrator:
                 handler=reel_mark_posted,
             ))
 
+        if self._plan is not None:
+            plan = self._plan
+
+            async def plan_usage(_: _NoArgs) -> str:
+                return await plan.status_line()
+
+            tools.register(InlineTool(
+                name="plan_usage",
+                description=("How much of the owner's Claude plan is used, and how much "
+                             "of it you may use. For 'how much Claude have you used?'."),
+                args_model=_NoArgs,
+                handler=plan_usage,
+            ))
+
         # The HUD, last: only on turns where a screen shows it, so the
         # rest of the toolset (and the cache built on it) stays the same.
+        # "claude": scenes are drawn by Claude Code on the owner's plan -
+        # JARVIS only writes the brief. "api": he draws them himself.
         if hud and self._hud is not None:
+            screen = self._hud
+
+            async def hud_recall(args: _HudRecallArgs) -> str:
+                return await screen.recall(args.name)
+
+            tools.register(InlineTool(
+                name="hud_recall",
+                description=("Show a saved scene by name - instant, today's numbers, no "
+                             "drawing needed. Names are in your instructions."),
+                args_model=_HudRecallArgs,
+                handler=hud_recall,
+            ))
+
+            async def hud_clear(_: _NoArgs) -> str:
+                closed = await screen.clear()
+                return f"Cleared {closed} scene(s) from the HUD; pinned ones stay."
+
+            tools.register(InlineTool(
+                name="hud_clear",
+                description="Clear the HUD (pinned scenes stay).",
+                args_model=_NoArgs,
+                handler=hud_clear,
+            ))
+
+        if hud == "claude" and self._hud is not None:
+            screen = self._hud
+
+            async def hud_request(args: _HudRequestArgs) -> str:
+                job_id = new_ulid()
+                job = Job(id=job_id, type=HUD_CC, priority=2, requires=[PLAN],
+                          payload={"brief": args.brief, "words": words[:600],
+                                   "replace": args.replace,
+                                   "token": screen.job_token(job_id)},
+                          session_id=session_id, trace_id=trace_id)
+                await self._jobs.create(job)
+                return (f"Scene requested ({job.id}); it appears on the HUD in a few "
+                        f"seconds. Tell the owner in one short line - do not describe it.")
+
+            tools.register(InlineTool(
+                name="hud_request",
+                description=("Have a scene drawn on the HUD from your brief: what to show, "
+                             "for which period, what matters. Drawn on the owner's Claude "
+                             "plan. replace=<scene id> to change one already shown."),
+                args_model=_HudRequestArgs,
+                handler=hud_request,
+            ))
+
+        if hud == "api" and self._hud is not None:
             screen = self._hud
 
             async def hud_show(args: _HudShowArgs) -> str:
@@ -1067,13 +1172,6 @@ class Orchestrator:
             async def hud_clear(_: _NoArgs) -> str:
                 closed = await screen.clear()
                 return f"Cleared {closed} scene(s) from the HUD; pinned ones stay."
-
-            tools.register(InlineTool(
-                name="hud_clear",
-                description="Clear the HUD (pinned scenes stay).",
-                args_model=_NoArgs,
-                handler=hud_clear,
-            ))
 
         return tools
 
@@ -1094,13 +1192,21 @@ class Orchestrator:
         manager owns storage, retrieval, and context; this owns only
         thinking."""
         # The HUD exists for this turn only if a screen shows it right
-        # now. Decided once, here, so the tools and the instructions agree.
-        hud_live = self._hud is not None and self._hud.live
+        # now, and is drawn either by Claude Code on the owner's plan or
+        # by JARVIS through the API. Decided once, here, so the tools and
+        # the instructions agree.
+        hud_mode = ""
+        if self._hud is not None and self._hud.live:
+            hud_mode = (await self._router.hud_route() if self._router is not None
+                        else "api")
+        hud_text = ""
+        if self._hud is not None and hud_mode:
+            hud_text = await self._hud.instructions(delegate=hud_mode == "claude")
         system = assemble_system_prompt(
             profile_doc=profile_doc,
             rolling_summary=rolling_summary,
             retrieved_memory=retrieved_memory,
-            hud=await self._hud.instructions() if hud_live and self._hud else "",
+            hud=hud_text,
         )
 
         return await run_agent_loop(
@@ -1108,7 +1214,8 @@ class Orchestrator:
             Tier.REASONER,
             system,
             messages,
-            self._build_toolset(session_id, trace_id, hud=hud_live),
+            self._build_toolset(session_id, trace_id, hud=hud_mode,
+                                words=_last_words(messages)),
             actor=ACTOR,
             trace_id=trace_id,
             on_text=on_text,

@@ -122,7 +122,7 @@ async def test_no_screen_means_no_tools_and_no_instructions(world: SimpleNamespa
     await o.respond([{"role": "user", "content": "how's my month?"}], session_id="s",
                     rolling_summary="", trace_id="t")
     system, tools = seen[-1]
-    assert tools[-2:] == ["hud_show", "hud_clear"]        # last, after the stable tools
+    assert tools[-3:] == ["hud_recall", "hud_clear", "hud_show"]   # last, after the stable tools
     assert system.endswith(system.split("\n\n")[-1]) and "The HUD - your screen" in system
     assert "money.by_day(period='month')" in system
     assert system.index("The HUD") > system.index("You are")

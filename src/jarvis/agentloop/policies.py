@@ -70,7 +70,7 @@ DEFAULT_POLICIES: dict[str, ActorPolicy] = {
             "ask_hygieia",
             # The HUD, his screen. Only offered on turns where a HUD is
             # open and visible; drawing reads summaries, never rows.
-            "hud_show", "hud_clear",
+            "hud_show", "hud_clear", "hud_request", "hud_recall", "plan_usage",
         ),
         description=(
             "The front mind. Talks, remembers, and delegates. No hands: "

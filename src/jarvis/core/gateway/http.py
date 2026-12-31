@@ -60,6 +60,7 @@ from jarvis.core.gateway.life_routes import life_router
 from jarvis.core.gateway.money_routes import money_router
 from jarvis.core.gateway.health_routes import health_router
 from jarvis.core.gateway.hud_routes import hud_router
+from jarvis.core.gateway.plan_hud_routes import plan_hud_router
 from jarvis.core.hud.service import HudService
 from jarvis.core.people.service import PeopleService
 from jarvis.core.db.repos.projects import ProjectsRepo
@@ -287,6 +288,7 @@ def create_app(deps: GatewayDeps) -> FastAPI:
             artifacts=deps.artifacts,
             job_types=deps.job_types,
             approvals=deps.approvals,
+            runner_token=deps.settings.runner_token.get_secret_value(),
         )
         await connection.run()
 
@@ -380,5 +382,7 @@ def create_app(deps: GatewayDeps) -> FastAPI:
 
     if deps.hud is not None:
         app.include_router(hud_router(deps.hud, auth))
+        if deps.jobs is not None:
+            app.include_router(plan_hud_router(deps.hud, deps.jobs))
 
     return app

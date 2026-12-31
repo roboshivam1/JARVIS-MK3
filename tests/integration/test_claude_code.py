@@ -51,19 +51,44 @@ def _router(db: Database, workers: WorkerRegistry, **kw: Any) -> tuple[ClaudeCod
     return ClaudeCodeRouter(db, jobs, workers, _registry(), **kw), jobs
 
 
-async def test_routing_follows_the_mac(db: Database) -> None:
+def _runner(workers: WorkerRegistry) -> None:
+    workers.register(ConnectedWorker(
+        worker_id="vps-runner", capabilities={"claude-plan"},
+        max_concurrency=2, version="0.1.0"))
+
+
+async def test_routing_follows_the_machines(db: Database) -> None:
     workers = WorkerRegistry()
     router, _ = _router(db, workers)
-    assert router.route("researcher", "solid-state batteries") == (
-        "research.brief", {"brief": "solid-state batteries"})
-    assert router.route("writer", "an essay", ["A1"]) == (
+    route = await router.route("researcher", "solid-state batteries")
+    assert route is not None
+    assert (route.job_type, route.payload, route.requires) == (
+        "research.brief", {"brief": "solid-state batteries"}, None)
+    route = await router.route("writer", "an essay", ["A1"])
+    assert route is not None
+    assert (route.job_type, route.payload) == (
         "write.document", {"brief": "an essay", "source_artifacts": ["A1"]})
-    assert router.route("operator", "book a table") is None   # no Claude Code version
+    assert await router.route("operator", "book a table") is None   # no Claude Code version
 
     _mac(workers)
-    assert router.route("engineer", "plot the data", ["A1"]) == (
-        "code.cc", {"task": "plot the data", "input_artifacts": ["A1"]})
-    assert router.route("researcher", "x" * 20)[0] == "research.cc"  # type: ignore[index]
+    route = await router.route("engineer", "plot the data", ["A1"])
+    assert route is not None
+    assert (route.job_type, route.payload, route.requires) == (
+        "code.cc", {"task": "plot the data", "input_artifacts": ["A1"]}, ["claude-code"])
+    route = await router.route("researcher", "x" * 20)
+    assert route is not None and route.job_type == "research.cc"
+    assert route.requires == ["claude-code"]           # the Mac, while the server is away
+
+    _runner(workers)
+    route = await router.route("researcher", "x" * 20)
+    assert route is not None and route.requires == ["claude-plan"]   # the server first
+    assert "server" in route.via
+    route = await router.route("engineer", "fix the bug")
+    assert route is not None and route.requires == ["claude-code"]   # code: the Mac first
+
+    workers.unregister("macbook")
+    route = await router.route("engineer", "fix the bug")
+    assert route is not None and route.requires == ["claude-plan"]
 
 
 async def _job(jobs: JobsRepo, job_type: str, status: JobStatus = JobStatus.QUEUED,
@@ -128,7 +153,8 @@ class FakeClaude(HeadlessClaude):
         self.writes, self.structured, self.text, self.ok = writes, structured, text, ok
         self.calls: list[tuple[str, str, Path]] = []
 
-    async def run(self, prompt: str, tools: str, cwd: Path, timeout_s: int) -> ClaudeResult:
+    async def run(self, prompt: str, tools: str, cwd: Path, timeout_s: int,
+                  **_: Any) -> ClaudeResult:
         self.calls.append((prompt, tools, cwd))
         for name, content in self.writes.items():
             (cwd / name).parent.mkdir(parents=True, exist_ok=True)
